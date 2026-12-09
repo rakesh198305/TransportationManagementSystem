@@ -1,0 +1,536 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// 1. AUTHENTICATION & ACCESS CONTROL
+// ==========================================
+
+enum UserRole {
+  SUPER_ADMIN
+  DISPATCHER
+  FLEET_MANAGER
+  ACCOUNTANT
+  DRIVER
+  CUSTOMER_PORTAL
+}
+
+enum UserStatus {
+  PENDING_APPROVAL
+  ACTIVE
+  SUSPENDED
+}
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  phone        String?    @unique
+  passwordHash String
+  fullName     String
+  role         UserRole   @default(DISPATCHER)
+  status       UserStatus @default(PENDING_APPROVAL)
+  fcmToken     String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  driverProfile   Driver?
+  customerContact Customer?      @relation("CustomerPortalUser")
+  dispatchedLoads Load[]         @relation("DispatcherLoads")
+  notifications   Notification[]
+  auditLogs       AuditLog[]
+}
+
+// ==========================================
+// 2. FLEET & EQUIPMENT MANAGEMENT
+// ==========================================
+
+enum VehicleStatus {
+  AVAILABLE
+  IN_TRANSIT
+  IN_MAINTENANCE
+  OUT_OF_SERVICE
+}
+
+enum VehicleType {
+  DRY_VAN_TRUCK
+  REEFER_TRUCK
+  FLATBED
+  BOX_TRUCK
+  SEMI_TRACTOR
+  TANKER
+}
+
+model Truck {
+  id                  String        @id @default(cuid())
+  unitNumber          String        @unique
+  vin                 String        @unique
+  licensePlate        String        @unique
+  make                String
+  model               String
+  year                Int
+  vehicleType         VehicleType
+  status              VehicleStatus @default(AVAILABLE)
+  currentOdometer     Float         @default(0)
+  fuelType            String        @default("DIESEL")
+  insuranceExpiry     DateTime
+  registrationExpiry  DateTime
+  lastInspectionDate  DateTime?
+  nextServiceOdometer Float?
+  gpsDeviceId         String?       @unique
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  assignedDriver  Driver?
+  loads           Load[]
+  maintenanceLogs MaintenanceLog[]
+  gpsLogs         GpsLog[]
+  fuelExpenses    Expense[]
+}
+
+model Trailer {
+  id                 String        @id @default(cuid())
+  trailerNumber      String        @unique
+  vin                String?       @unique
+  licensePlate       String        @unique
+  trailerType        VehicleType
+  lengthFeet         Int?
+  maxWeightCapacity  Float?
+  status             VehicleStatus @default(AVAILABLE)
+  registrationExpiry DateTime
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  loads           Load[]
+  maintenanceLogs MaintenanceLog[]
+}
+
+model MaintenanceLog {
+  id              String    @id @default(cuid())
+  truckId         String?
+  trailerId       String?
+  serviceDate     DateTime
+  serviceType     String
+  description     String
+  odometerReading Float?
+  cost            Decimal   @db.Decimal(10, 2)
+  vendorName      String?
+  invoiceUrl      String?
+  nextDueDate     DateTime?
+  createdAt       DateTime  @default(now())
+
+  truck   Truck?   @relation(fields: [truckId], references: [id], onDelete: Cascade)
+  trailer Trailer? @relation(fields: [trailerId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// 3. DRIVER PROFILES & COMPLIANCE
+// ==========================================
+
+enum DriverStatus {
+  AVAILABLE
+  ON_DUTY
+  DRIVING
+  OFF_DUTY
+  ON_LEAVE
+  INACTIVE
+}
+
+enum PayStructure {
+  PER_MILE
+  PER_KM
+  PERCENTAGE_OF_LOAD
+  FLAT_PER_TRIP
+  HOURLY
+}
+
+model Driver {
+  id                  String       @id @default(cuid())
+  userId              String       @unique
+  employeeCode        String       @unique
+  licenseNumber       String       @unique
+  licenseClass        String
+  licenseStateCountry String
+  licenseExpiry       DateTime
+  medicalCertExpiry   DateTime?
+  emergencyContact    String?
+  emergencyPhone      String?
+  status              DriverStatus @default(OFF_DUTY)
+
+  payStructure        PayStructure @default(PER_MILE)
+  payRate             Decimal      @db.Decimal(10, 2)
+  detentionHourlyRate Decimal      @default(0) @db.Decimal(10, 2)
+
+  assignedTruckId String?   @unique
+  lastKnownLat    Float?
+  lastKnownLng    Float?
+  lastLocationAt  DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedTruck Truck?             @relation(fields: [assignedTruckId], references: [id], onDelete: SetNull)
+  loads         Load[]
+  gpsLogs       GpsLog[]
+  epods         Epod[]
+  expenses      Expense[]
+  payrolls      DriverSettlement[]
+}
+
+// ==========================================
+// 4. CUSTOMERS & SHIPMENTS (LOADS)
+// ==========================================
+
+model Customer {
+  id             String   @id @default(cuid())
+  companyName    String
+  taxId          String?
+  billingEmail   String
+  billingPhone   String?
+  billingAddress String
+  city           String
+  state          String
+  postalCode     String
+  country        String   @default("US")
+  paymentTerms   Int      @default(30)
+  creditLimit    Decimal? @db.Decimal(12, 2)
+  portalUserId   String?  @unique
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  portalUser User?     @relation("CustomerPortalUser", fields: [portalUserId], references: [id])
+  loads      Load[]
+  invoices   Invoice[]
+}
+
+enum LoadStatus {
+  DRAFT
+  DISPATCHED
+  ACCEPTED_BY_DRIVER
+  EN_ROUTE_TO_PICKUP
+  AT_PICKUP
+  IN_TRANSIT
+  AT_DELIVERY
+  DELIVERED
+  POD_VERIFIED
+  INVOICED
+  CANCELLED
+}
+
+enum StopType {
+  PICKUP
+  DROP_OFF
+  FUEL_STOP
+  REST_STOP
+}
+
+enum StopStatus {
+  PENDING
+  ARRIVED
+  COMPLETED
+  SKIPPED
+}
+
+model Load {
+  id              String     @id @default(cuid())
+  loadNumber      String     @unique
+  referenceNumber String?
+  customerId      String
+  dispatcherId    String
+  driverId        String?
+  truckId         String?
+  trailerId       String?
+  status          LoadStatus @default(DRAFT)
+
+  commodity           String
+  weight              Float?
+  weightUnit          String  @default("LBS")
+  pieceCount          Int?
+  temperatureRequired Float?
+  specialInstructions String?
+
+  estimatedDistance  Float   @default(0)
+  actualDistance     Float?
+  distanceUnit       String  @default("MILES")
+  linehaulRate       Decimal @db.Decimal(12, 2)
+  fuelSurcharge      Decimal @default(0) @db.Decimal(10, 2)
+  accessorialCharges Decimal @default(0) @db.Decimal(10, 2)
+  totalCustomerRate  Decimal @db.Decimal(12, 2)
+  currency           String  @default("USD")
+
+  scheduledPickupAt   DateTime
+  scheduledDeliveryAt DateTime
+  actualPickupAt      DateTime?
+  actualDeliveryAt    DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  customer     Customer      @relation(fields: [customerId], references: [id])
+  dispatcher   User          @relation("DispatcherLoads", fields: [dispatcherId], references: [id])
+  driver       Driver?       @relation(fields: [driverId], references: [id])
+  truck        Truck?        @relation(fields: [truckId], references: [id])
+  trailer      Trailer?      @relation(fields: [trailerId], references: [id])
+  stops        LoadStop[]
+  gpsLogs      GpsLog[]
+  epods        Epod[]
+  documents    Document[]
+  expenses     Expense[]
+  invoiceItems InvoiceItem[]
+
+  @@index([status])
+  @@index([driverId, status])
+  @@index([customerId])
+}
+
+model LoadStop {
+  id               String     @id @default(cuid())
+  loadId           String
+  sequenceOrder    Int
+  stopType         StopType
+  status           StopStatus @default(PENDING)
+  facilityName     String
+  address          String
+  city             String
+  state            String
+  postalCode       String
+  latitude         Float?
+  longitude        Float?
+  geofenceRadiusM  Int        @default(250)
+  contactName      String?
+  contactPhone     String?
+  appointmentStart DateTime
+  appointmentEnd   DateTime?
+  arrivedAt        DateTime?
+  departedAt       DateTime?
+  notes            String?
+
+  load Load @relation(fields: [loadId], references: [id], onDelete: Cascade)
+
+  @@index([loadId, sequenceOrder])
+}
+
+// ==========================================
+// 5. REAL-TIME GPS TELEMETRY
+// ==========================================
+
+model GpsLog {
+  id         BigInt   @id @default(autoincrement())
+  driverId   String
+  truckId    String?
+  loadId     String?
+  latitude   Float
+  longitude  Float
+  speed      Float?
+  heading    Float?
+  accuracy   Float?
+  batteryPct Int?
+  recordedAt DateTime
+  createdAt  DateTime @default(now())
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  truck  Truck? @relation(fields: [truckId], references: [id], onDelete: SetNull)
+  load   Load?  @relation(fields: [loadId], references: [id], onDelete: SetNull)
+
+  @@index([loadId, recordedAt])
+  @@index([driverId, recordedAt])
+}
+
+// ==========================================
+// 6. ELECTRONIC PROOF OF DELIVERY (ePOD) & DOCS
+// ==========================================
+
+enum DocumentType {
+  BILL_OF_LADING
+  RATE_CONFIRMATION
+  POD_SIGNED
+  LUMPER_RECEIPT
+  FUEL_RECEIPT
+  SCALE_TICKET
+  INVOICE_PDF
+  OTHER
+}
+
+model Epod {
+  id               String    @id @default(cuid())
+  loadId           String
+  driverId         String
+  recipientName    String
+  signatureUrl     String
+  photoUrls        String[]
+  deliveryNotes    String?
+  latitude         Float?
+  longitude        Float?
+  signedAt         DateTime
+  syncedAt         DateTime  @default(now())
+  isVerified       Boolean   @default(false)
+  verifiedByUserId String?
+  verifiedAt       DateTime?
+
+  load   Load   @relation(fields: [loadId], references: [id], onDelete: Cascade)
+  driver Driver @relation(fields: [driverId], references: [id])
+
+  @@index([loadId])
+}
+
+model Document {
+  id           String       @id @default(cuid())
+  loadId       String
+  documentType DocumentType
+  fileName     String
+  fileUrl      String
+  mimeType     String
+  fileSizeKB   Int?
+  uploadedById String?
+  createdAt    DateTime     @default(now())
+
+  load Load @relation(fields: [loadId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// 7. CUSTOMER INVOICING & BILLING
+// ==========================================
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  VOID
+}
+
+model Invoice {
+  id            String        @id @default(cuid())
+  invoiceNumber String        @unique
+  customerId    String
+  status        InvoiceStatus @default(DRAFT)
+  issueDate     DateTime      @default(now())
+  dueDate       DateTime
+  subtotal      Decimal       @db.Decimal(12, 2)
+  taxAmount     Decimal       @default(0) @db.Decimal(10, 2)
+  totalAmount   Decimal       @db.Decimal(12, 2)
+  amountPaid    Decimal       @default(0) @db.Decimal(12, 2)
+  pdfUrl        String?
+  notes         String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  customer Customer      @relation(fields: [customerId], references: [id])
+  items    InvoiceItem[]
+
+  @@index([customerId, status])
+}
+
+model InvoiceItem {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  loadId      String?
+  description String
+  quantity    Decimal @default(1) @db.Decimal(10, 2)
+  unitPrice   Decimal @db.Decimal(12, 2)
+  totalPrice  Decimal @db.Decimal(12, 2)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  load    Load?   @relation(fields: [loadId], references: [id], onDelete: SetNull)
+}
+
+// ==========================================
+// 8. DRIVER PAYROLL, EXPENSES & NOTIFICATIONS
+// ==========================================
+
+enum ExpenseType {
+  FUEL
+  TOLL
+  LUMPER
+  SCALE
+  REPAIR_EMERGENCY
+  CASH_ADVANCE
+  OTHER
+}
+
+model Expense {
+  id             String      @id @default(cuid())
+  driverId       String
+  truckId        String?
+  loadId         String?
+  expenseType    ExpenseType
+  amount         Decimal     @db.Decimal(10, 2)
+  currency       String      @default("USD")
+  receiptUrl     String?
+  isReimbursable Boolean     @default(false)
+  isDeduction    Boolean     @default(false)
+  isApproved     Boolean     @default(false)
+  incurredAt     DateTime
+  settlementId   String?
+  createdAt      DateTime    @default(now())
+
+  driver     Driver            @relation(fields: [driverId], references: [id])
+  truck      Truck?            @relation(fields: [truckId], references: [id])
+  load       Load?             @relation(fields: [loadId], references: [id])
+  settlement DriverSettlement? @relation(fields: [settlementId], references: [id])
+}
+
+enum SettlementStatus {
+  DRAFT
+  APPROVED
+  PAID
+}
+
+model DriverSettlement {
+  id                String           @id @default(cuid())
+  settlementNumber  String           @unique
+  driverId          String
+  periodStart       DateTime
+  periodEnd         DateTime
+  totalMilesOrKm    Float            @default(0)
+  totalLoadsCount   Int              @default(0)
+  grossTripPay      Decimal          @db.Decimal(12, 2)
+  detentionBonusPay Decimal          @default(0) @db.Decimal(10, 2)
+  reimbursements    Decimal          @default(0) @db.Decimal(10, 2)
+  deductions        Decimal          @default(0) @db.Decimal(10, 2)
+  netPay            Decimal          @db.Decimal(12, 2)
+  status            SettlementStatus @default(DRAFT)
+  paidAt            DateTime?
+  paymentReference  String?
+  payStubPdfUrl     String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  driver   Driver    @relation(fields: [driverId], references: [id])
+  expenses Expense[]
+
+  @@index([driverId, periodStart])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  body      String
+  type      String
+  entityId  String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
