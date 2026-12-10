@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { io } from 'socket.io-client';
 import {
   Truck, Users, Package, MapPin, FileText, DollarSign,
-  ShieldCheck, LogOut, Plus, RefreshCw, Navigation
+  ShieldCheck, LogOut, Plus, RefreshCw, Navigation, Eye, X
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
@@ -26,12 +26,17 @@ export default function DashboardPage() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [usersList, setUsersList] = useState<any[]>([]);
   const [livePings, setLivePings] = useState<Record<string, any>>({});
+  const [selectedEpod, setSelectedEpod] = useState<any>(null);
 
   // Quick-Create Form States
   const [newTruck, setNewTruck] = useState({
     unitNumber: '', vin: '', licensePlate: '', make: '', model: '',
     year: 2025, vehicleType: 'SEMI_TRACTOR',
     insuranceExpiry: '2027-12-31', registrationExpiry: '2027-12-31',
+  });
+  const [newDriver, setNewDriver] = useState({
+    userId: '', employeeCode: '', licenseNumber: '', licenseState: 'UP',
+    licenseExpiry: '2029-12-31', payStructure: 'PER_KM', payRate: 18,
   });
   const [newCustomer, setNewCustomer] = useState({
     companyName: '', billingEmail: '', billingAddress: '',
@@ -85,7 +90,6 @@ export default function DashboardPage() {
     setNewLoad((prev) => ({ ...prev, loadNumber: `LD-${Math.floor(10000 + Math.random() * 90000)}` }));
     loadAllData(parsedUser);
 
-    // Connect to Real-Time GPS Socket.io Gateway
     const socket = io(process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:4000');
     socket.on('connect', () => {
       socket.emit('join:dispatch_map');
@@ -114,6 +118,21 @@ export default function DashboardPage() {
       });
       setNotice(`Truck ${newTruck.unitNumber} added.`);
       setNewTruck({ ...newTruck, unitNumber: '', vin: '', licensePlate: '', make: '', model: '' });
+      loadAllData(user);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }
+
+  async function handleCreateDriver(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiFetch('/fleet/drivers', {
+        method: 'POST',
+        body: JSON.stringify({ ...newDriver, payRate: Number(newDriver.payRate) }),
+      });
+      setNotice(`Driver profile ${newDriver.employeeCode} created.`);
+      setNewDriver({ ...newDriver, userId: '', employeeCode: '', licenseNumber: '' });
       loadAllData(user);
     } catch (err: any) {
       setError(err.message);
@@ -178,7 +197,7 @@ export default function DashboardPage() {
       };
       await apiFetch('/operations/loads', { method: 'POST', body: JSON.stringify(payload) });
       setNotice(`Load ${newLoad.loadNumber} dispatched.`);
-      setNewLoad({ ...newLoad, loadNumber: '', commodity: '' });
+      setNewLoad({ ...newLoad, loadNumber: `LD-${Math.floor(10000 + Math.random() * 90000)}`, commodity: '' });
       loadAllData(user);
     } catch (err: any) {
       setError(err.message);
@@ -217,13 +236,13 @@ export default function DashboardPage() {
     }
   }
 
-  async function handleApproveUser(targetUserId: string, status: string) {
+  async function handleApproveUser(targetUserId: string, status: string, role?: string) {
     try {
       await apiFetch(`/auth/users/${targetUserId}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, ...(role && { role }) }),
       });
-      setNotice(`User status updated to ${status}`);
+      setNotice(`User updated to ${role || status}`);
       loadAllData(user);
     } catch (err: any) {
       setError(err.message);
@@ -231,6 +250,11 @@ export default function DashboardPage() {
   }
 
   if (!user) return null;
+
+  const existingDriverUserIds = new Set(drivers.map((d) => d.userId));
+  const eligibleDriverUsers = usersList.filter(
+    (u) => u.status === 'ACTIVE' && u.role === 'DRIVER' && !existingDriverUserIds.has(u.id)
+  );
 
   const navItems: { key: TabKey; label: string; icon: any }[] = [
     { key: 'loads', label: 'Dispatch & Loads', icon: Package },
@@ -293,7 +317,6 @@ export default function DashboardPage() {
 
       {/* Main Content */}
       <main className="flex-1 p-8 overflow-y-auto">
-        {/* Top KPI Bar */}
         <div className="flex items-center justify-between mb-6">
           <div className="grid grid-cols-4 gap-4 flex-1 mr-4">
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
@@ -408,7 +431,6 @@ export default function DashboardPage() {
               </button>
             </form>
 
-            {/* Load Board Table */}
             <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-800/70 text-slate-300 text-xs uppercase">
@@ -428,7 +450,7 @@ export default function DashboardPage() {
                       <td className="p-3 font-semibold text-amber-400">{load.loadNumber}</td>
                       <td className="p-3">{load.customer?.companyName}</td>
                       <td className="p-3 text-xs text-slate-300">
-                        {load.stops?.[0]?.city}, {load.stops?.[0]?.state} ? {load.stops?.[1]?.city}, {load.stops?.[1]?.state}
+                        {load.stops?.[0]?.city}, {load.stops?.[0]?.state} -&gt; {load.stops?.[1]?.city}, {load.stops?.[1]?.state}
                       </td>
                       <td className="p-3 text-xs">
                         {load.driver?.user?.fullName || 'Unassigned'}
@@ -440,7 +462,15 @@ export default function DashboardPage() {
                           {load.status}
                         </span>
                       </td>
-                      <td className="p-3 flex gap-2">
+                      <td className="p-3 flex flex-wrap gap-2">
+                        {load.epods?.length > 0 && (
+                          <button
+                            onClick={() => setSelectedEpod({ loadNumber: load.loadNumber, ...load.epods[0] })}
+                            className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold rounded text-xs flex items-center gap-1"
+                          >
+                            <Eye className="w-3 h-3" /> View ePOD
+                          </button>
+                        )}
                         {load.status !== 'DELIVERED' && load.status !== 'INVOICED' && (
                           <button
                             onClick={() => handleStatusChange(load.id, 'DELIVERED')}
@@ -501,6 +531,62 @@ export default function DashboardPage() {
         {/* TAB 3: FLEET & DRIVERS */}
         {activeTab === 'fleet' && (
           <div className="space-y-6">
+            {/* Driver Onboarding Form */}
+            <form onSubmit={handleCreateDriver} className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+              <h2 className="text-base font-semibold mb-1">Onboard Driver Profile</h2>
+              <p className="text-xs text-slate-400 mb-4">
+                Register a user account with role DRIVER (or promote a user to DRIVER in User Approvals), then link their CDL &amp; pay rate below.
+              </p>
+              <div className="grid grid-cols-3 gap-3 text-sm">
+                <select required value={newDriver.userId}
+                  onChange={(e) => setNewDriver({ ...newDriver, userId: e.target.value })}
+                  className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg">
+                  <option value="">Select Approved Driver User *</option>
+                  {eligibleDriverUsers.map((u) => (
+                    <option key={u.id} value={u.id}>{u.fullName} ({u.email})</option>
+                  ))}
+                </select>
+                <input required placeholder="Employee Code (e.g. DRV-001)" value={newDriver.employeeCode}
+                  onChange={(e) => setNewDriver({ ...newDriver, employeeCode: e.target.value })}
+                  className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg" />
+                <input required placeholder="License Number" value={newDriver.licenseNumber}
+                  onChange={(e) => setNewDriver({ ...newDriver, licenseNumber: e.target.value })}
+                  className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg" />
+                <input required placeholder="License State (e.g. UP)" value={newDriver.licenseState}
+                  onChange={(e) => setNewDriver({ ...newDriver, licenseState: e.target.value })}
+                  className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg" />
+                <select value={newDriver.payStructure}
+                  onChange={(e) => setNewDriver({ ...newDriver, payStructure: e.target.value })}
+                  className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg">
+                  <option value="PER_KM">Per Km</option>
+                  <option value="PER_MILE">Per Mile</option>
+                  <option value="PERCENTAGE_OF_LOAD">Percentage of Load</option>
+                  <option value="FLAT_PER_TRIP">Flat Per Trip</option>
+                </select>
+                <input required type="number" step="0.01" placeholder="Pay Rate ($)" value={newDriver.payRate}
+                  onChange={(e) => setNewDriver({ ...newDriver, payRate: Number(e.target.value) })}
+                  className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg" />
+              </div>
+              <button type="submit" className="mt-4 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold rounded-lg text-sm">
+                Activate Driver Profile
+              </button>
+            </form>
+
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+              <h3 className="text-sm font-semibold mb-3">Active Drivers ({drivers.length})</h3>
+              <div className="space-y-2 text-sm">
+                {drivers.map((d) => (
+                  <div key={d.id} className="flex justify-between p-3 bg-slate-800/60 rounded-lg">
+                    <span>
+                      <strong className="text-emerald-400">{d.employeeCode}</strong> - {d.user?.fullName} ({d.user?.email}) | License: {d.licenseNumber}
+                    </span>
+                    <span className="text-xs text-slate-300">{d.payStructure} @ ${Number(d.payRate).toFixed(2)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Add Truck Form */}
             <form onSubmit={handleCreateTruck} className="bg-slate-900 border border-slate-800 rounded-xl p-5">
               <h2 className="text-base font-semibold mb-4">Add Fleet Truck</h2>
               <div className="grid grid-cols-3 gap-3 text-sm">
@@ -590,7 +676,7 @@ export default function DashboardPage() {
         {activeTab === 'billing' && (
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
             <h2 className="text-base font-semibold flex items-center gap-2">
-              <FileText className="w-4 h-4 text-amber-400" /> Driver Settlement & Payroll Calculator
+              <FileText className="w-4 h-4 text-amber-400" /> Driver Settlement &amp; Payroll Calculator
             </h2>
             <p className="text-xs text-slate-400">
               Select a driver to calculate gross settlement earnings across delivered loads.
@@ -628,7 +714,7 @@ export default function DashboardPage() {
                   <th className="p-3">Email</th>
                   <th className="p-3">Role</th>
                   <th className="p-3">Status</th>
-                  <th className="p-3">Approval Action</th>
+                  <th className="p-3">Approval &amp; Role Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
@@ -653,6 +739,14 @@ export default function DashboardPage() {
                           Approve
                         </button>
                       )}
+                      {u.role !== 'DRIVER' && u.id !== user.id && (
+                        <button
+                          onClick={() => handleApproveUser(u.id, 'ACTIVE', 'DRIVER')}
+                          className="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-xs"
+                        >
+                          Make Driver
+                        </button>
+                      )}
                       {u.status === 'ACTIVE' && u.id !== user.id && (
                         <button
                           onClick={() => handleApproveUser(u.id, 'SUSPENDED')}
@@ -669,7 +763,34 @@ export default function DashboardPage() {
           </div>
         )}
       </main>
+
+      {/* ePOD Signature Modal */}
+      {selectedEpod && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-amber-400">
+                ePOD Proof - {selectedEpod.loadNumber}
+              </h3>
+              <button onClick={() => setSelectedEpod(null)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="text-sm space-y-1">
+              <p><span className="text-slate-400">Recipient:</span> <strong>{selectedEpod.recipientName}</strong></p>
+              <p><span className="text-slate-400">Signed At:</span> {new Date(selectedEpod.signedAt).toLocaleString()}</p>
+              {selectedEpod.deliveryNotes && (
+                <p><span className="text-slate-400">Notes:</span> {selectedEpod.deliveryNotes}</p>
+              )}
+            </div>
+            {selectedEpod.signatureUrl?.startsWith('data:image') && (
+              <div className="bg-white rounded-lg p-3">
+                <img src={selectedEpod.signatureUrl} alt="Recipient Signature" className="max-h-40 mx-auto" />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
-
