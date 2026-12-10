@@ -21,7 +21,7 @@ const io = new Server(server, {
 
 app.use(helmet({ crossOriginResourcePolicy: false }));
 app.use(cors({
-  origin: ['http://localhost:3000', 'http://127.0.0.1:3000'],
+  origin: (process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : ['http://localhost:3000', 'http://127.0.0.1:3000']),
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
@@ -30,7 +30,7 @@ app.use(express.json());
 async function ensureSuperAdmin() {
   try {
     const email = 'admin@tms.local';
-    const passwordHash = await bcrypt.hash('Admin@1234', 10);
+    const passwordHash = await bcrypt.hash((process.env.SUPER_ADMIN_PASSWORD || 'Admin@1234'), 10);
     await prisma.user.upsert({
       where: { email },
       update: { status: 'ACTIVE', role: 'SUPER_ADMIN' },
@@ -78,3 +78,4 @@ server.listen(PORT, async () => {
   await ensureSuperAdmin();
   console.log(`TMS API & GPS WebSocket server running on http://localhost:${PORT}`);
 });
+

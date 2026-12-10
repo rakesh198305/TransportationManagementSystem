@@ -8,6 +8,8 @@ import {
   ShieldCheck, LogOut, Plus, RefreshCw, Navigation, Eye, X
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import dynamic from 'next/dynamic';
+const LiveFleetMap = dynamic(() => import('@/components/LiveFleetMap'), { ssr: false });
 
 type TabKey = 'loads' | 'gps' | 'fleet' | 'customers' | 'billing' | 'users';
 
@@ -501,30 +503,18 @@ export default function DashboardPage() {
 
         {/* TAB 2: LIVE FLEET GPS */}
         {activeTab === 'gps' && (
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-            <h2 className="text-base font-semibold mb-2 flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-sky-400" /> Real-Time Driver Telemetry Stream
-            </h2>
-            <p className="text-xs text-slate-400 mb-4">
-              Listening on Socket.io room <code className="text-amber-400">dispatch_map</code> for live driver GPS pings.
-            </p>
-            <div className="grid grid-cols-3 gap-4">
-              {Object.values(livePings).map((ping: any) => (
-                <div key={ping.driverId} className="p-4 bg-slate-800 border border-slate-700 rounded-lg">
-                  <p className="text-xs text-amber-400 font-semibold">Driver ID: {ping.driverId}</p>
-                  <p className="text-sm mt-1">Lat: {ping.latitude} | Lng: {ping.longitude}</p>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Speed: {ping.speed ?? 0} mph | Battery: {ping.batteryPct ?? 'N/A'}%
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-1">Updated: {ping.recordedAt}</p>
-                </div>
-              ))}
-              {Object.keys(livePings).length === 0 && (
-                <p className="text-sm text-slate-500 col-span-3">
-                  Waiting for driver mobile app location pings... Connect the Flutter Driver App to stream live coordinates here.
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-semibold flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-sky-400" /> Live Fleet OpenStreetMap Telemetry
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Real-time Socket.io tracking with movement trails and click-to-focus truck markers.
                 </p>
-              )}
+              </div>
             </div>
+            <LiveFleetMap livePings={livePings} drivers={drivers} />
           </div>
         )}
 
@@ -794,3 +784,4 @@ export default function DashboardPage() {
     </div>
   );
 }
+
