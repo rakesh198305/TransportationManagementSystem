@@ -1,8 +1,8 @@
 ﻿'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { io } from 'socket.io-client';
+import { io, Socket } from 'socket.io-client';
 import {
   Truck, Users, Package, MapPin, FileText, DollarSign,
   ShieldCheck, LogOut, Plus, RefreshCw, Navigation, Eye, X
@@ -28,6 +28,9 @@ export default function DashboardPage() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [usersList, setUsersList] = useState<any[]>([]);
   const [livePings, setLivePings] = useState<Record<string, any>>({});
+  const socketRef = useRef<Socket | null>(null);
+  const demoStepRef = useRef(0);
+  const [autoSimulating, setAutoSimulating] = useState(false);
   const [selectedEpod, setSelectedEpod] = useState<any>(null);
 
   // Quick-Create Form States
@@ -93,6 +96,7 @@ export default function DashboardPage() {
     loadAllData(parsedUser);
 
     const socket = io(process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:4000');
+    socketRef.current = socket;
     socket.on('connect', () => {
       socket.emit('join:dispatch_map');
     });
@@ -104,6 +108,33 @@ export default function DashboardPage() {
       socket.disconnect();
     };
   }, [router, loadAllData]);
+
+  const handleSimulateDemoPing = useCallback(() => {
+    const socket = socketRef.current;
+    if (!socket) return;
+
+    const demoDriverId = drivers[0]?.id || 'demo-truck-01';
+    const step = demoStepRef.current++;
+    const lat = Number((28.6692 + step * 0.0025).toFixed(6));
+    const lng = Number((77.4538 + Math.sin(step * 0.4) * 0.003 + step * 0.002).toFixed(6));
+
+    socket.emit('driver:location_ping', {
+      driverId: demoDriverId,
+      loadId: loads[0]?.id || null,
+      latitude: lat,
+      longitude: lng,
+      speed: 48 + (step % 15),
+      batteryPct: Math.max(20, 98 - (step % 40)),
+      recordedAt: new Date().toISOString(),
+    });
+  }, [drivers, loads]);
+
+  useEffect(() => {
+    if (!autoSimulating) return;
+    handleSimulateDemoPing();
+    const timer = setInterval(handleSimulateDemoPing, 3000);
+    return () => clearInterval(timer);
+  }, [autoSimulating, handleSimulateDemoPing]);
 
   function handleLogout() {
     sessionStorage.removeItem('tms_token');
@@ -513,6 +544,20 @@ export default function DashboardPage() {
                   Real-time Socket.io tracking with movement trails and click-to-focus truck markers.
                 </p>
               </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleSimulateDemoPing}
+                  className="px-3 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold rounded-lg text-xs transition"
+                >
+                  Simulate Demo Truck Ping
+                </button>
+                <button
+                  onClick={() => setAutoSimulating((prev) => !prev)}
+                  className={px-3 py-2 rounded-lg text-xs font-semibold border transition }
+                >
+                  {autoSimulating ? 'Stop Auto-Drive' : 'Auto-Drive (3s)'}
+                </button>
+              </div>
             </div>
             <LiveFleetMap livePings={livePings} drivers={drivers} />
           </div>
@@ -784,4 +829,5 @@ export default function DashboardPage() {
     </div>
   );
 }
+
 
