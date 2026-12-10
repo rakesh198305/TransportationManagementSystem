@@ -553,7 +553,11 @@ export default function DashboardPage() {
                 </button>
                 <button
                   onClick={() => setAutoSimulating((prev) => !prev)}
-                  className={px-3 py-2 rounded-lg text-xs font-semibold border transition }
+                  className={`px-3 py-2 rounded-lg text-xs font-semibold border transition ${
+                    autoSimulating
+                      ? 'bg-red-950 border-red-700 text-red-300 hover:bg-red-900'
+                      : 'bg-slate-800 border-slate-700 text-slate-200 hover:border-sky-500'
+                  }`}
                 >
                   {autoSimulating ? 'Stop Auto-Drive' : 'Auto-Drive (3s)'}
                 </button>
@@ -829,5 +833,6 @@ export default function DashboardPage() {
     </div>
   );
 }
+
 
 

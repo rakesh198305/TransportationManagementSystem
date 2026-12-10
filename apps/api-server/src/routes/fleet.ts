@@ -1,4 +1,4 @@
-import { Router } from 'express';
+﻿import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { authenticate, authorizeRoles } from '../middleware/auth';
 
@@ -72,3 +72,5 @@ router.post('/customers', authorizeRoles('SUPER_ADMIN', 'DISPATCHER', 'ACCOUNTAN
 });
 
 export default router;
+
+
