@@ -1,4 +1,4 @@
-import { Router } from 'express';
+﻿import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../lib/prisma';
@@ -6,37 +6,36 @@ import { authenticate, authorizeRoles, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 
-// Register new user (defaults to PENDING_APPROVAL unless first user in DB)
+// Register new staff user (always PENDING_APPROVAL until Super Admin approves)
 router.post('/register', async (req, res) => {
   try {
     const { email, phone, password, fullName, role } = req.body;
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) return res.status(400).json({ error: 'Email already registered' });
 
-    const userCount = await prisma.user.count();
-    const isFirstUser = userCount === 0;
+    const allowedRoles = ['DISPATCHER', 'FLEET_MANAGER', 'ACCOUNTANT', 'DRIVER'];
+    const assignedRole = allowedRoles.includes(role) ? role : 'DISPATCHER';
 
     const passwordHash = await bcrypt.hash(password, 10);
     const user = await prisma.user.create({
       data: {
         email,
-        phone,
+        phone: phone || `999${Math.floor(1000000 + Math.random() * 9000000)}`,
         passwordHash,
         fullName,
-        role: isFirstUser ? 'SUPER_ADMIN' : (role || 'DISPATCHER'),
-        status: isFirstUser ? 'ACTIVE' : 'PENDING_APPROVAL',
+        role: assignedRole as any,
+        status: 'PENDING_APPROVAL',
       },
       select: { id: true, email: true, fullName: true, role: true, status: true },
     });
 
     res.status(201).json({
-      message: isFirstUser
-        ? 'Super Admin account created and activated.'
-        : 'Registration submitted. Awaiting administrator approval.',
+      message: 'Registration submitted. Awaiting Super Admin approval.',
       user,
     });
-  } catch (err) {
-    res.status(500).json({ error: 'Registration failed', details: String(err) });
+  } catch (err: any) {
+    console.error('Register error:', err);
+    res.status(500).json({ error: err?.message || 'Registration failed' });
   }
 });
 
@@ -50,11 +49,11 @@ router.post('/login', async (req, res) => {
     });
 
     if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
-      return res.status(401).json({ error: 'Invalid credentials' });
+      return res.status(401).json({ error: 'Invalid email or password' });
     }
 
     if (user.status !== 'ACTIVE') {
-      return res.status(403).json({ error: `Account is ${user.status}. Contact an administrator.` });
+      return res.status(403).json({ error: `Account is ${user.status}. Awaiting Super Admin approval.` });
     }
 
     const token = jwt.sign(
@@ -73,12 +72,13 @@ router.post('/login', async (req, res) => {
         driverId: user.driverProfile?.id || null,
       },
     });
-  } catch (err) {
-    res.status(500).json({ error: 'Login failed', details: String(err) });
+  } catch (err: any) {
+    console.error('Login error:', err);
+    res.status(500).json({ error: err?.message || 'Login failed' });
   }
 });
 
-// Admin: List pending users & approve/suspend accounts
+// Super Admin: List all users & approve/suspend accounts
 router.get('/users', authenticate, authorizeRoles('SUPER_ADMIN'), async (_req, res) => {
   const users = await prisma.user.findMany({
     select: { id: true, email: true, phone: true, fullName: true, role: true, status: true, createdAt: true },
